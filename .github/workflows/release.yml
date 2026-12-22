@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and test without publishing to PyPI"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish cloudthinker (PyPI OIDC)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - name: Verify version matches tag
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 -c '
+          import os, sys, tomllib
+          from pathlib import Path
+          ver = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          if os.environ.get("GITHUB_REF_TYPE") == "tag":
+              tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+              if tag != ver:
+                  print(f"tag v{tag} != pyproject.toml {ver}", file=sys.stderr)
+                  sys.exit(1)
+          print(f"verified cloudthinker version: {ver}")
+          '
+      - run: uv sync --frozen
+      - run: uvx --exclude-newer 2026-11-07T07:00:00Z ruff==0.15.20 check src tests
+      - run: uv run --frozen --with pytest pytest tests
+      - run: uv build --out-dir dist .
+      - name: Publish to PyPI via OIDC Trusted Publisher
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* manifest.json \
+            --title "cloudthinker-python $TAG" \
+            --generate-notes

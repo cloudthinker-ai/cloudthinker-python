@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uvx --exclude-newer 2026-11-07T07:00:00Z ruff==0.15.20 check src tests
+      - name: Type-check Python SDK runtime
+        run: >
+          uv run --frozen --with mypy mypy --follow-imports=silent
+          src/cloudthinker/__init__.py
+          src/cloudthinker/_auth.py
+          src/cloudthinker/_client.py
+          src/cloudthinker/_core.py
+          src/cloudthinker/_errors.py
+          src/cloudthinker/_executions.py
+          src/cloudthinker/_model.py
+          src/cloudthinker/_surface.py
+          src/cloudthinker/_transport.py
+      - run: uv run --frozen --with pytest pytest tests

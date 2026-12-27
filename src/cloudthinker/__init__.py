@@ -27,6 +27,7 @@ from ._errors import (
 )
 from ._executions import (
     TERMINAL_EXECUTION_STATES,
+    ExecutionPollError,
     ExecutionPollSnapshot,
     ExecutionPollUpdate,
     ExecutionStopReason,
@@ -75,6 +76,7 @@ __all__ = [
     "ConfirmationDeclinedError",
     "ConflictError",
     "Error",
+    "ExecutionPollError",
     "ExecutionPollSnapshot",
     "ExecutionPollUpdate",
     "ExecutionStopReason",

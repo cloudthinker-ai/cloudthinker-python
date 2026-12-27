@@ -144,6 +144,18 @@ class ConnectionLocation(Model):
     value: str
 
 
+class GcpKeylessSetupInfo(Model):
+    available: bool
+    aws_account_id: str | None = None
+    pool_id: str | None = None
+    provider_id: str | None = None
+    service_account_id: str | None = None
+    session_arn: str | None = None
+    subject: str | None = None
+    attribute_mapping: str | None = None
+    attribute_condition: str | None = None
+
+
 class ConnectionTool(Model):
     name: str
     enabled: bool
@@ -1306,6 +1318,7 @@ class ConnectionExecution(Model):
     caller_channel: str
     mode: Literal["read", "write"] | str
     targets: list[str]
+    payload_digest: str | None = None
     status: (
         Literal[
             "running",

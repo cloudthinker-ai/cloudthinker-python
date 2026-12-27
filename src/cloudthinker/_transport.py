@@ -62,6 +62,9 @@ class Call:
     confirm_summary: str | None = None
     timeout: float | httpx.Timeout | None = None
     extra_headers: tuple[tuple[str, str], ...] = ()
+    operation_id: str | None = None
+    confirm: bool = False
+    timeout_floor: float | None = None
 
 
 def normalize_timeout(timeout: float | httpx.Timeout | None) -> httpx.Timeout | None:
@@ -73,6 +76,25 @@ def normalize_timeout(timeout: float | httpx.Timeout | None) -> httpx.Timeout | 
     if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise ConfigError("timeout must be a positive finite number or httpx.Timeout.")
     return httpx.Timeout(timeout)
+
+
+def _effective_timeout(
+    client_timeout: httpx.Timeout,
+    override: httpx.Timeout | None,
+    floor: float | None,
+) -> httpx.Timeout | None:
+    if override is not None:
+        return override
+    if floor is None:
+        return None
+    if client_timeout.read is None or client_timeout.read >= floor:
+        return None
+    return httpx.Timeout(
+        connect=client_timeout.connect,
+        read=floor,
+        write=client_timeout.write,
+        pool=client_timeout.pool,
+    )
 
 
 def validate_path_segment(name: str, value: str) -> str:
@@ -222,7 +244,11 @@ class _Attempt:
 
     def on_error(self, exc: httpx.TransportError) -> float:
         timed_out = isinstance(exc, httpx.TimeoutException)
-        if self.retry_policy is RetryPolicy.NO_AUTO_RETRY_UNKNOWN or self.attempt >= self.retries:
+        if (
+            self.retry_policy is RetryPolicy.NO_AUTO_RETRY_UNKNOWN
+            or (timed_out and self.is_write)
+            or self.attempt >= self.retries
+        ):
             if timed_out:
                 raise APITimeoutError(
                     "Request to CloudThinker timed out.",
@@ -292,16 +318,15 @@ class SyncTransport:
 
     def send(self, call: Call) -> httpx.Response:
         """Send a synchronous API call with authentication and retry handling."""
-        plan = _Plan(
-            self._base_url, self._base_prefix, call, self.surface, self._default_headers
-        )
+        plan = _Plan(self._base_url, self._base_prefix, call, self.surface, self._default_headers)
         state = _Attempt(
             self._auth.token(self._http),
             self._retries,
             retry_policy=call.retry_policy,
             is_write=call.method.upper() in _WRITE_METHODS,
         )
-        timeout = plan.timeout if plan.timeout is not None else httpx.USE_CLIENT_DEFAULT
+        resolved_timeout = _effective_timeout(self._http.timeout, plan.timeout, call.timeout_floor)
+        timeout = resolved_timeout if resolved_timeout is not None else httpx.USE_CLIENT_DEFAULT
         while True:
             plan.headers["Authorization"] = state.authorization
             try:
@@ -351,16 +376,15 @@ class AsyncTransport:
 
     async def send(self, call: Call) -> httpx.Response:
         """Send an asynchronous API call with authentication and retry handling."""
-        plan = _Plan(
-            self._base_url, self._base_prefix, call, self.surface, self._default_headers
-        )
+        plan = _Plan(self._base_url, self._base_prefix, call, self.surface, self._default_headers)
         state = _Attempt(
             await self._auth.token_async(self._http),
             self._retries,
             retry_policy=call.retry_policy,
             is_write=call.method.upper() in _WRITE_METHODS,
         )
-        timeout = plan.timeout if plan.timeout is not None else httpx.USE_CLIENT_DEFAULT
+        resolved_timeout = _effective_timeout(self._http.timeout, plan.timeout, call.timeout_floor)
+        timeout = resolved_timeout if resolved_timeout is not None else httpx.USE_CLIENT_DEFAULT
         while True:
             plan.headers["Authorization"] = state.authorization
             try:

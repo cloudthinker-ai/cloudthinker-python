@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from typing import Generic, Protocol, TypeVar, overload
@@ -27,6 +28,29 @@ QueryValue = str | int | float | bool | Sequence[str | int | float | bool] | Non
 
 _WORKSPACE = "workspace_id"
 _WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
+_DEFAULT_CONNECTION_EXEC_TIMEOUT = 120.0
+_CONNECTION_TIMEOUT_GRACE = 30.0
+_CONNECTION_RESUME_TIMEOUT_FLOOR = _DEFAULT_CONNECTION_EXEC_TIMEOUT + _CONNECTION_TIMEOUT_GRACE
+
+
+def _connection_timeout_floor(operation_id: str | None, body: BaseModel | None) -> float | None:
+    if operation_id == "connections.writes.resume":
+        return _CONNECTION_RESUME_TIMEOUT_FLOOR
+    if operation_id not in {"connections.reads.create", "connections.writes.create"}:
+        return None
+    if body is not None:
+        run_in_background: object = getattr(body, "run_in_background", False)
+        if run_in_background is True:
+            return None
+        raw_timeout: object = getattr(body, "timeout", None)
+        if (
+            isinstance(raw_timeout, (int, float))
+            and not isinstance(raw_timeout, bool)
+            and math.isfinite(raw_timeout)
+            and raw_timeout > 0
+        ):
+            return float(raw_timeout) + _CONNECTION_TIMEOUT_GRACE
+    return _DEFAULT_CONNECTION_EXEC_TIMEOUT + _CONNECTION_TIMEOUT_GRACE
 
 
 class PageModel(Protocol[ItemT_co]):
@@ -64,6 +88,8 @@ def build_call(
     confirm_summary: str | None = None,
     timeout: float | httpx.Timeout | None = None,
     extra_headers: Mapping[str, str] | None = None,
+    operation_id: str | None = None,
+    confirm: bool = False,
 ) -> Call:
     """Build an immutable ``Call`` specification for transport execution."""
     return Call(
@@ -81,6 +107,9 @@ def build_call(
         confirm_summary=confirm_summary,
         timeout=timeout,
         extra_headers=tuple(extra_headers.items()) if extra_headers is not None else (),
+        operation_id=operation_id,
+        confirm=confirm,
+        timeout_floor=_connection_timeout_floor(operation_id, body) if timeout is None else None,
     )
 
 
@@ -89,7 +118,7 @@ def _confirm_request(surface: SurfaceProfile, scoped: Call) -> ConfirmRequest:
     rendered_path = render_path(scoped.path, scoped.path_params)
     return ConfirmRequest(
         surface=surface.surface,
-        operation=f"{method} {scoped.path}",
+        operation=scoped.operation_id or f"{method} {scoped.path}",
         method=method,
         path=rendered_path,
         target=scoped.confirm_target,
@@ -152,9 +181,11 @@ class SyncCore:
     def _send(self, call: Call) -> httpx.Response:
         scoped = _scope(call, self._workspace)
         surface = self._transport.surface
-        if surface.has_confirm_hook() and scoped.method.upper() in _WRITE_METHODS:
+        if surface.has_confirm_hook() and (
+            scoped.confirm or scoped.method.upper() in _WRITE_METHODS
+        ):
             req = _confirm_request(surface, scoped)
-            if surface.evaluate_confirm_sync(req) == "deny":
+            if surface.evaluate_confirm_sync(req) != "allow":
                 raise ConfirmationDeclinedError(req.operation)
         return self._transport.send(scoped)
 
@@ -198,9 +229,11 @@ class AsyncCore:
     async def _send(self, call: Call) -> httpx.Response:
         scoped = _scope(call, self._workspace)
         surface = self._transport.surface
-        if surface.has_confirm_hook() and scoped.method.upper() in _WRITE_METHODS:
+        if surface.has_confirm_hook() and (
+            scoped.confirm or scoped.method.upper() in _WRITE_METHODS
+        ):
             req = _confirm_request(surface, scoped)
-            if await surface.evaluate_confirm_async(req) == "deny":
+            if await surface.evaluate_confirm_async(req) != "allow":
                 raise ConfirmationDeclinedError(req.operation)
         return await self._transport.send(scoped)
 

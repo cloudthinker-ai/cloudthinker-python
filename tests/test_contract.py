@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import threading
 import time
@@ -26,6 +27,7 @@ from cloudthinker import (
     ConfirmRequest,
     ConflictError,
     Error,
+    ExecutionPollError,
     ExecutionPollSnapshot,
     ExecutionWaitConfig,
     InternalServerError,
@@ -871,11 +873,10 @@ def test_execution_cursor_never_regresses(use_async: bool) -> None:
     assert result.final_update is not None and result.final_update.cursor == "11"
 
 
-@pytest.mark.parametrize("timeout", [0.0, 0.025])
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_execution_deadline_prevents_a_late_poll(timeout: float, asynchronous: bool) -> None:
+def test_execution_deadline_prevents_a_late_poll(asynchronous: bool) -> None:
     seen: list[str | None] = []
-    config = ExecutionWaitConfig(timeout=timeout, initial_interval=1.0)
+    config = ExecutionWaitConfig(timeout=0.025, initial_interval=1.0)
 
     def fetch(cursor: str | None) -> ExecutionPollSnapshot[int]:
         seen.append(cursor)
@@ -891,10 +892,416 @@ def test_execution_deadline_prevents_a_late_poll(timeout: float, asynchronous: b
         else wait_for_execution(fetch, config)
     )
     assert result.stop_reason == "timed_out"
-    if timeout == 0:
-        assert seen == []
-        assert result.final_update is None
-    else:
-        assert seen == [None]
-        assert result.final_update is not None
-        assert result.final_update.cursor == "17"
+    assert seen == [None]
+    assert result.final_update is not None
+    assert result.final_update.cursor == "17"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        ExecutionWaitConfig(timeout=float("nan")),
+        ExecutionWaitConfig(timeout=float("inf")),
+        ExecutionWaitConfig(timeout=float("-inf")),
+        ExecutionWaitConfig(timeout=-1.0),
+        ExecutionWaitConfig(timeout=0.0),
+        ExecutionWaitConfig(initial_interval=float("nan")),
+        ExecutionWaitConfig(initial_interval=-0.1),
+        ExecutionWaitConfig(max_interval=float("inf")),
+        ExecutionWaitConfig(max_interval=-1.0),
+        ExecutionWaitConfig(poll_timeout=float("nan")),
+        ExecutionWaitConfig(poll_timeout=0.0),
+        ExecutionWaitConfig(poll_timeout=-1.0),
+        ExecutionWaitConfig(max_polls=-1),
+    ],
+)
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_execution_wait_config_validation_raises_config_error(
+    config: ExecutionWaitConfig, asynchronous: bool
+) -> None:
+    called = False
+
+    def fetch(_cursor: str | None) -> ExecutionPollSnapshot[int]:
+        nonlocal called
+        called = True
+        return ExecutionPollSnapshot(state="succeeded", payload=1)
+
+    async def fetch_async(cursor: str | None) -> ExecutionPollSnapshot[int]:
+        return fetch(cursor)
+
+    with pytest.raises(ConfigError):
+        if asynchronous:
+            asyncio.run(async_wait_for_execution(fetch_async, config))
+        else:
+            wait_for_execution(fetch, config)
+    assert called is False
+
+
+def test_writes_default_no_auto_retry_and_write_timeouts_never_retry() -> None:
+    create_hits = 0
+    resume_hits = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal create_hits, resume_hits
+        if request.url.path.endswith("/connections/writes"):
+            create_hits += 1
+            return _json_response(
+                503,
+                {
+                    "error": {
+                        "code": "dependency_unavailable",
+                        "category": "dependency_unavailable",
+                        "message": "unknown write outcome",
+                        "outcome": "unknown",
+                        "retryable": True,
+                    }
+                },
+            )
+        if request.url.path.endswith(f"/connections/writes/{_EXEC_W1}/resume"):
+            resume_hits += 1
+            if resume_hits == 1:
+                return _json_response(
+                    503,
+                    {
+                        "error": {
+                            "code": "dependency_unavailable",
+                            "category": "dependency_unavailable",
+                            "message": "unknown resume outcome",
+                            "outcome": "unknown",
+                            "retryable": True,
+                        }
+                    },
+                )
+            return _json_response(200, _execution_payload(_EXEC_W1, "succeeded"))
+        raise httpx.ReadTimeout("write timed out")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        with CloudThinker(
+            url="https://app.cloudthinker.io/api/public",
+            workspace="ws-1",
+            token="ct_sat_abc",
+            retries=3,
+            http=http,
+        ) as ct:
+            # Default retry_policy on writes.create refuses retry on unknown outcome.
+            with pytest.raises(InternalServerError) as create_exc:
+                ct.connections.writes.create(
+                    models.ConnectionWriteCreate(
+                        targets=["pg-main"],
+                        script="UPDATE t SET a = 1",
+                        reasoning="audit",
+                    )
+                )
+            assert create_exc.value.has_unknown_outcome() is True
+            assert create_hits == 1
+
+            # Default retry_policy on writes.resume refuses retry on unknown outcome.
+            with pytest.raises(InternalServerError) as resume_exc:
+                ct.connections.writes.resume(_EXEC_W1)
+            assert resume_exc.value.has_unknown_outcome() is True
+            assert resume_hits == 1
+
+            # Explicit RetryPolicy.STANDARD override allows retry on writes.resume.
+            resume_hits = 0
+            resumed = ct.connections.writes.resume(_EXEC_W1, retry_policy=RetryPolicy.STANDARD)
+            assert resumed.status == "succeeded"
+            assert resume_hits == 2
+
+    # Even under RetryPolicy.STANDARD, write client timeouts must NEVER auto-retry.
+    timeout_hits = 0
+
+    def timeout_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal timeout_hits
+        timeout_hits += 1
+        raise httpx.ReadTimeout("client timeout")
+
+    with httpx.Client(transport=httpx.MockTransport(timeout_handler)) as http:
+        with CloudThinker(
+            url="https://app.cloudthinker.io/api/public",
+            workspace="ws-1",
+            token="ct_sat_abc",
+            retries=3,
+            http=http,
+        ) as ct:
+            with pytest.raises(APITimeoutError) as timeout_exc:
+                ct.connections.reads.create(
+                    models.ConnectionReadCreate(targets=["pg-main"], script="SELECT 1"),
+                    retry_policy=RetryPolicy.STANDARD,
+                )
+            assert timeout_exc.value.unknown_outcome is True
+            assert timeout_hits == 1
+
+
+def test_approved_is_terminal_and_connection_timeout_floor_applied() -> None:
+    assert is_terminal_execution_state("approved") is True
+    assert is_terminal_execution_state("APPROVED") is True
+    res = wait_for_execution(
+        lambda _c: ExecutionPollSnapshot(state="approved", cursor="9", payload="ok"),
+        ExecutionWaitConfig(initial_interval=0.005, timeout=2.0),
+    )
+    assert res.stop_reason == "terminal"
+    assert res.final_update is not None
+    assert res.final_update.state == "approved"
+    assert res.final_update.cursor == "9"
+
+    captured_timeouts: list[dict[str, float | None]] = []
+
+    def capture_timeout(request: httpx.Request) -> httpx.Response:
+        ext = request.extensions.get("timeout")
+        assert isinstance(ext, dict)
+        captured_timeouts.append(ext)
+        return _json_response(200, _execution_payload(_EXEC_W1, "succeeded"))
+
+    with httpx.Client(
+        transport=httpx.MockTransport(capture_timeout),
+        timeout=httpx.Timeout(60.0, connect=10.0),
+    ) as http:
+        with CloudThinker(
+            url="https://app.cloudthinker.io/api/public",
+            workspace="ws-1",
+            token="ct_sat_abc",
+            retries=0,
+            http=http,
+        ) as ct:
+            # Sync read with default timeout (120s) -> floor 150s.
+            ct.connections.reads.create(
+                models.ConnectionReadCreate(targets=["pg-main"], script="SELECT 1")
+            )
+            # Sync write with custom body timeout (240s) -> floor 270s.
+            ct.connections.writes.create(
+                models.ConnectionWriteCreate(
+                    targets=["pg-main"],
+                    script="UPDATE t SET a = 1",
+                    reasoning="long write",
+                    timeout=240,
+                )
+            )
+            # writes.resume -> floor 150s.
+            ct.connections.writes.resume(_EXEC_W1)
+            # Background read -> no floor, stays at client 60s.
+            ct.connections.reads.create(
+                models.ConnectionReadCreate(
+                    targets=["pg-main"],
+                    script="SELECT 1",
+                    run_in_background=True,
+                )
+            )
+            # Explicit per-request timeout overrides floor.
+            ct.connections.writes.resume(_EXEC_W1, timeout=15.0)
+
+    assert captured_timeouts[0]["read"] == 150.0
+    assert captured_timeouts[1]["read"] == 270.0
+    assert captured_timeouts[2]["read"] == 150.0
+    assert captured_timeouts[3]["read"] == 60.0
+    assert captured_timeouts[4]["read"] == 15.0
+
+
+def test_confirm_handler_fail_closed_and_canonical_operation_id() -> None:
+    network_hits = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal network_hits
+        network_hits += 1
+        return _json_response(202, _execution_payload(_EXEC_W1, "awaiting_approval"))
+
+    seen_ops: list[str] = []
+
+    def bad_confirm(req: ConfirmRequest) -> ConfirmDecision:
+        seen_ops.append(req.operation)
+        return "unexpected"  # type: ignore[return-value]
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        with CloudThinker(
+            url="https://app.cloudthinker.io/api/public",
+            workspace="ws-1",
+            token="ct_sat_abc",
+            surface=SurfaceProfile(surface="desktop", confirm=bad_confirm),
+            http=http,
+        ) as ct:
+            with pytest.raises(ConfirmationDeclinedError) as declined:
+                ct.connections.writes.create(
+                    models.ConnectionWriteCreate(
+                        targets=["pg-main"],
+                        script="DELETE FROM t",
+                        reasoning="fail-closed check",
+                    )
+                )
+            assert declined.value.operation == "connections.writes.create"
+    assert network_hits == 0
+    assert seen_ops == ["connections.writes.create"]
+
+    async def bad_async_confirm(req: ConfirmRequest) -> ConfirmDecision:
+        seen_ops.append(req.operation)
+        return ""  # type: ignore[return-value]
+
+    async def run_async() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            async with AsyncCloudThinker(
+                url="https://app.cloudthinker.io/api/public",
+                workspace="ws-1",
+                token="ct_sat_abc",
+                surface=SurfaceProfile(surface="desktop", confirm=bad_async_confirm),
+                http=http,
+            ) as ct:
+                with pytest.raises(ConfirmationDeclinedError) as declined:
+                    await ct.connections.writes.create(
+                        models.ConnectionWriteCreate(
+                            targets=["pg-main"],
+                            script="DELETE FROM t",
+                            reasoning="async fail-closed check",
+                        )
+                    )
+                assert declined.value.operation == "connections.writes.create"
+
+    asyncio.run(run_async())
+    assert network_hits == 0
+    assert seen_ops == ["connections.writes.create", "connections.writes.create"]
+
+
+def test_wait_for_execution_caps_poll_timeout_cancels_in_flight_and_preserves_progress() -> None:
+    seen_budgets: list[float] = []
+
+    def fetch_with_budget(cursor: str | None, timeout: float) -> ExecutionPollSnapshot[int]:
+        seen_budgets.append(timeout)
+        if cursor is None:
+            return ExecutionPollSnapshot(state="running", cursor="10", payload=1)
+        raise NetworkError("transient poll failure")
+
+    with pytest.raises(ExecutionPollError) as poll_exc:
+        wait_for_execution(
+            fetch_with_budget,
+            ExecutionWaitConfig(
+                initial_interval=0.005,
+                timeout=0.5,
+                poll_timeout=0.1,
+            ),
+        )
+    assert poll_exc.value.poll == 2
+    assert poll_exc.value.cursor == "10"
+    assert poll_exc.value.last_update is not None
+    assert poll_exc.value.last_update.cursor == "10"
+    assert isinstance(poll_exc.value.cause, NetworkError)
+    assert all(0 < budget <= 0.1 for budget in seen_budgets)
+
+    resumed = wait_for_execution(
+        lambda c: (
+            ExecutionPollSnapshot(state="succeeded", cursor="12", payload=2)
+            if c == "10"
+            else ExecutionPollSnapshot(state="failed", cursor=c, payload=0)
+        ),
+        ExecutionWaitConfig(initial_interval=0.005, timeout=1.0, initial_cursor="10"),
+    )
+    assert resumed.stop_reason == "terminal"
+    assert resumed.final_update is not None
+    assert resumed.final_update.state == "succeeded"
+    assert resumed.final_update.cursor == "12"
+
+    # Async in-flight cancel and deadline timeout stop promptly.
+    async def run_async() -> None:
+        async def hang(_cursor: str | None, _timeout: float) -> ExecutionPollSnapshot[int]:
+            await asyncio.sleep(5.0)
+            return ExecutionPollSnapshot(state="succeeded", payload=1)
+
+        t0 = time.monotonic()
+        timed_out = await async_wait_for_execution(
+            hang,
+            ExecutionWaitConfig(initial_interval=0.005, timeout=0.05),
+        )
+        assert timed_out.stop_reason == "timed_out"
+        assert time.monotonic() - t0 < 0.5
+
+        cancel_evt = asyncio.Event()
+
+        async def trigger_cancel() -> None:
+            await asyncio.sleep(0.025)
+            cancel_evt.set()
+
+        t1 = time.monotonic()
+        trigger = asyncio.create_task(trigger_cancel())
+        cancelled = await async_wait_for_execution(
+            hang,
+            ExecutionWaitConfig(initial_interval=0.005, timeout=5.0),
+            cancel=cancel_evt,
+        )
+        await trigger
+        assert cancelled.stop_reason == "cancelled"
+        assert time.monotonic() - t1 < 0.5
+
+    asyncio.run(run_async())
+
+
+def test_async_wait_for_execution_outer_cancel_and_race_cleanup() -> None:
+    async def run_outer_cancel() -> None:
+        started = asyncio.Event()
+        fetch_cancelled = False
+
+        async def slow_fetch(_cursor: str | None) -> ExecutionPollSnapshot[int]:
+            nonlocal fetch_cancelled
+            started.set()
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                fetch_cancelled = True
+                raise
+            return ExecutionPollSnapshot(state="succeeded", payload=1)
+
+        cancel_evt = asyncio.Event()
+        wait_task = asyncio.create_task(
+            async_wait_for_execution(
+                slow_fetch,
+                ExecutionWaitConfig(timeout=10.0),
+                cancel=cancel_evt,
+            )
+        )
+        await started.wait()
+        wait_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await wait_task
+
+        assert fetch_cancelled is True
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current]
+        assert pending == []
+
+    async def run_cancel_and_fetch_error_race() -> None:
+        loop = asyncio.get_running_loop()
+        loop_exceptions: list[dict[str, object]] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: loop_exceptions.append(dict(context)))
+        try:
+            gate = asyncio.Event()
+            cancel_evt = asyncio.Event()
+            fetch_started = asyncio.Event()
+            fetch_failed = False
+
+            async def failing_fetch(_cursor: str | None) -> ExecutionPollSnapshot[int]:
+                nonlocal fetch_failed
+                fetch_started.set()
+                await gate.wait()
+                fetch_failed = True
+                raise RuntimeError("boom during cancel race")
+
+            wait_task = asyncio.create_task(
+                async_wait_for_execution(
+                    failing_fetch,
+                    ExecutionWaitConfig(timeout=10.0),
+                    cancel=cancel_evt,
+                )
+            )
+            await fetch_started.wait()
+            # Trigger both cancel_evt and fetch failure in the same event loop tick.
+            cancel_evt.set()
+            gate.set()
+
+            result = await wait_task
+            assert result.stop_reason == "cancelled"
+            assert fetch_failed is True
+
+            gc.collect()
+            await asyncio.sleep(0)
+            assert loop_exceptions == []
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+    asyncio.run(run_outer_cancel())
+    asyncio.run(run_cancel_and_fetch_error_race())

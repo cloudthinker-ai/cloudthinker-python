@@ -560,7 +560,7 @@ class _SyncCyberAudits:
         timeout: float | httpx.Timeout | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> models.CodeAuditStarted:
-        """Start a static code audit of a tag from CI."""
+        """Start a static code audit from CI."""
         return self._core.request(
             models.CodeAuditStarted,
             build_call(
@@ -1230,6 +1230,131 @@ class _SyncGuardrailsPatterns:
 class _SyncGuardrails:
     def __init__(self, core: SyncCore) -> None:
         self.patterns = _SyncGuardrailsPatterns(core)
+
+
+class _SyncLibraryItems:
+    def __init__(self, core: SyncCore) -> None:
+        self._core = core
+
+    def create(
+        self,
+        body: models.LibraryItemCreate,
+        *,
+        key: str | None = None,
+        etag: str | None = None,
+        retry_policy: RetryPolicy = RetryPolicy.STANDARD,
+        confirm_target: str | None = None,
+        confirm_summary: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItem:
+        """Create a Library folder, page or file."""
+        return self._core.request(
+            models.LibraryItem,
+            build_call(
+                "POST",
+                "/v1/workspaces/{workspace_id}/library/items",
+                {},
+                None,
+                body,
+                key,
+                etag,
+                retry_policy=retry_policy,
+                confirm_target=confirm_target,
+                confirm_summary=confirm_summary,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    def get(
+        self,
+        item_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItemDetail:
+        """Read a Library item and its current text."""
+        return self._core.request(
+            models.LibraryItemDetail,
+            build_call(
+                "GET",
+                "/v1/workspaces/{workspace_id}/library/items/{item_id}",
+                {"item_id": item_id},
+                None,
+                None,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    def list(
+        self,
+        *,
+        cursor: str | None = None,
+        folder_id: str | None = None,
+        kind: Literal["folder", "page", "file", "artifact"] | None = None,
+        limit: int | None = None,
+        search: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> Page[models.LibraryItem]:
+        """List or search Library items: folders, pages, files and Artifacts."""
+        return self._core.page(
+            models.LibraryItemPage,
+            build_call(
+                "GET",
+                "/v1/workspaces/{workspace_id}/library/items",
+                {},
+                {
+                    "search": search,
+                    "folder_id": folder_id,
+                    "kind": kind,
+                    "limit": limit,
+                    "cursor": cursor,
+                },
+                None,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    def update(
+        self,
+        item_id: str,
+        body: models.LibraryItemUpdate,
+        *,
+        key: str | None = None,
+        etag: str | None = None,
+        retry_policy: RetryPolicy = RetryPolicy.STANDARD,
+        confirm_target: str | None = None,
+        confirm_summary: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItem:
+        """Replace the text of a page or file. History is kept."""
+        return self._core.request(
+            models.LibraryItem,
+            build_call(
+                "PATCH",
+                "/v1/workspaces/{workspace_id}/library/items/{item_id}",
+                {"item_id": item_id},
+                None,
+                body,
+                key,
+                etag,
+                retry_policy=retry_policy,
+                confirm_target=confirm_target,
+                confirm_summary=confirm_summary,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+
+class _SyncLibrary:
+    def __init__(self, core: SyncCore) -> None:
+        self.items = _SyncLibraryItems(core)
 
 
 class _SyncOptimizeIssues:
@@ -2528,6 +2653,7 @@ class SyncOperations:
         self.cyber = _SyncCyber(core)
         self.events = _SyncEvents(core)
         self.guardrails = _SyncGuardrails(core)
+        self.library = _SyncLibrary(core)
         self.optimize = _SyncOptimize(core)
         self.org = _SyncOrg(core)
         self.policy = _SyncPolicy(core)
@@ -3085,7 +3211,7 @@ class _AsyncCyberAudits:
         timeout: float | httpx.Timeout | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> models.CodeAuditStarted:
-        """Start a static code audit of a tag from CI."""
+        """Start a static code audit from CI."""
         return await self._core.request(
             models.CodeAuditStarted,
             build_call(
@@ -3755,6 +3881,131 @@ class _AsyncGuardrailsPatterns:
 class _AsyncGuardrails:
     def __init__(self, core: AsyncCore) -> None:
         self.patterns = _AsyncGuardrailsPatterns(core)
+
+
+class _AsyncLibraryItems:
+    def __init__(self, core: AsyncCore) -> None:
+        self._core = core
+
+    async def create(
+        self,
+        body: models.LibraryItemCreate,
+        *,
+        key: str | None = None,
+        etag: str | None = None,
+        retry_policy: RetryPolicy = RetryPolicy.STANDARD,
+        confirm_target: str | None = None,
+        confirm_summary: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItem:
+        """Create a Library folder, page or file."""
+        return await self._core.request(
+            models.LibraryItem,
+            build_call(
+                "POST",
+                "/v1/workspaces/{workspace_id}/library/items",
+                {},
+                None,
+                body,
+                key,
+                etag,
+                retry_policy=retry_policy,
+                confirm_target=confirm_target,
+                confirm_summary=confirm_summary,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    async def get(
+        self,
+        item_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItemDetail:
+        """Read a Library item and its current text."""
+        return await self._core.request(
+            models.LibraryItemDetail,
+            build_call(
+                "GET",
+                "/v1/workspaces/{workspace_id}/library/items/{item_id}",
+                {"item_id": item_id},
+                None,
+                None,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    def list(
+        self,
+        *,
+        cursor: str | None = None,
+        folder_id: str | None = None,
+        kind: Literal["folder", "page", "file", "artifact"] | None = None,
+        limit: int | None = None,
+        search: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> Pager[models.LibraryItem]:
+        """List or search Library items: folders, pages, files and Artifacts."""
+        return self._core.page(
+            models.LibraryItemPage,
+            build_call(
+                "GET",
+                "/v1/workspaces/{workspace_id}/library/items",
+                {},
+                {
+                    "search": search,
+                    "folder_id": folder_id,
+                    "kind": kind,
+                    "limit": limit,
+                    "cursor": cursor,
+                },
+                None,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+    async def update(
+        self,
+        item_id: str,
+        body: models.LibraryItemUpdate,
+        *,
+        key: str | None = None,
+        etag: str | None = None,
+        retry_policy: RetryPolicy = RetryPolicy.STANDARD,
+        confirm_target: str | None = None,
+        confirm_summary: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> models.LibraryItem:
+        """Replace the text of a page or file. History is kept."""
+        return await self._core.request(
+            models.LibraryItem,
+            build_call(
+                "PATCH",
+                "/v1/workspaces/{workspace_id}/library/items/{item_id}",
+                {"item_id": item_id},
+                None,
+                body,
+                key,
+                etag,
+                retry_policy=retry_policy,
+                confirm_target=confirm_target,
+                confirm_summary=confirm_summary,
+                timeout=timeout,
+                extra_headers=extra_headers,
+            ),
+        )
+
+
+class _AsyncLibrary:
+    def __init__(self, core: AsyncCore) -> None:
+        self.items = _AsyncLibraryItems(core)
 
 
 class _AsyncOptimizeIssues:
@@ -5053,6 +5304,7 @@ class AsyncOperations:
         self.cyber = _AsyncCyber(core)
         self.events = _AsyncEvents(core)
         self.guardrails = _AsyncGuardrails(core)
+        self.library = _AsyncLibrary(core)
         self.optimize = _AsyncOptimize(core)
         self.org = _AsyncOrg(core)
         self.policy = _AsyncPolicy(core)

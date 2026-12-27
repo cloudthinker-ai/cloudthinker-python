@@ -840,3 +840,61 @@ def test_default_headers_float_timeout_204_scoped_validation_and_version() -> No
         CloudThinker(url="https://app.cloudthinker.io/api/public", token="ct_sat_abc", timeout=0.0)
     with pytest.raises(ConfigError):
         CloudThinker(url="https://app.cloudthinker.io/api/public", token="ct_sat_abc", timeout=-1.0)
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+def test_execution_cursor_never_regresses(use_async: bool) -> None:
+    replies = ["9", "10", "09", None, "11", "1"]
+    seen: list[str | None] = []
+    updates: list[str | None] = []
+    config = ExecutionWaitConfig(initial_interval=0, max_polls=len(replies))
+
+    def fetch(cursor: str | None) -> ExecutionPollSnapshot[int]:
+        seen.append(cursor)
+        state = "succeeded" if len(seen) == len(replies) else "running"
+        return ExecutionPollSnapshot(state=state, cursor=replies[len(seen) - 1], payload=len(seen))
+
+    async def async_fetch(cursor: str | None) -> ExecutionPollSnapshot[int]:
+        return fetch(cursor)
+
+    if use_async:
+        result = asyncio.run(
+            async_wait_for_execution(
+                async_fetch, config, on_update=lambda u: updates.append(u.cursor)
+            )
+        )
+    else:
+        result = wait_for_execution(fetch, config, on_update=lambda u: updates.append(u.cursor))
+    assert seen == [None, "9", "10", "10", "10", "11"]
+    assert updates == ["9", "10", "10", "10", "11", "11"]
+    assert result.stop_reason == "terminal"
+    assert result.final_update is not None and result.final_update.cursor == "11"
+
+
+@pytest.mark.parametrize("timeout", [0.0, 0.025])
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_execution_deadline_prevents_a_late_poll(timeout: float, asynchronous: bool) -> None:
+    seen: list[str | None] = []
+    config = ExecutionWaitConfig(timeout=timeout, initial_interval=1.0)
+
+    def fetch(cursor: str | None) -> ExecutionPollSnapshot[int]:
+        seen.append(cursor)
+        state = "running" if cursor is None else "succeeded"
+        return ExecutionPollSnapshot(state=state, cursor="17", payload=len(seen))
+
+    async def fetch_async(cursor: str | None) -> ExecutionPollSnapshot[int]:
+        return fetch(cursor)
+
+    result = (
+        asyncio.run(async_wait_for_execution(fetch_async, config))
+        if asynchronous
+        else wait_for_execution(fetch, config)
+    )
+    assert result.stop_reason == "timed_out"
+    if timeout == 0:
+        assert seen == []
+        assert result.final_update is None
+    else:
+        assert seen == [None]
+        assert result.final_update is not None
+        assert result.final_update.cursor == "17"

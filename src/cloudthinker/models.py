@@ -1141,6 +1141,39 @@ class AgentPage(Model):
     ]
 
 
+class Tag(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="Tag to audit, such as `v0.2.0`. It must be the tag the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`.",
+            max_length=255,
+            min_length=1,
+        ),
+    ]
+
+
+class Branch(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="Branch to audit, such as `main` or `feat/login`. It must be the branch the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`.",
+            max_length=255,
+            min_length=1,
+        ),
+    ]
+
+
+class PullRequest(RootModel[int]):
+    root: Annotated[
+        int,
+        Field(
+            description="Pull request number (GitHub) or merge request IID (GitLab) to audit. It must match the PR or MR the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`.",
+            ge=1,
+            le=2147483647,
+        ),
+    ]
+
+
 class CodeAuditStart(Model):
     model_config = ConfigDict(
         extra="forbid",
@@ -1154,13 +1187,23 @@ class CodeAuditStart(Model):
         ),
     ]
     tag: Annotated[
-        str,
+        Tag | None,
         Field(
-            description="Tag to audit, such as `v0.2.0`. It must be the tag the CI job runs for.",
-            max_length=255,
-            min_length=1,
+            description="Tag to audit, such as `v0.2.0`. It must be the tag the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`."
         ),
-    ]
+    ] = None
+    branch: Annotated[
+        Branch | None,
+        Field(
+            description="Branch to audit, such as `main` or `feat/login`. It must be the branch the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`."
+        ),
+    ] = None
+    pull_request: Annotated[
+        PullRequest | None,
+        Field(
+            description="Pull request number (GitHub) or merge request IID (GitLab) to audit. It must match the PR or MR the CI job runs for. Provide exactly one of `tag`, `branch`, or `pull_request`."
+        ),
+    ] = None
 
 
 class CodeAuditStarted(Model):
@@ -1179,7 +1222,7 @@ class CodeAuditStarted(Model):
         Field(title="CodeAuditStatus"),
     ]
     head_sha: Annotated[
-        str, Field(description="Commit the tag resolved to; the audit reads only this commit.")
+        str, Field(description="Commit the ref resolved to; the audit reads only this commit.")
     ]
 
 
@@ -1313,6 +1356,98 @@ class PublicEventSummary(Model):
     severity: Annotated[str, Field(title="Severity")]
     status: Annotated[str, Field(title="Status")]
     url: Annotated[str, Field(title="Url")]
+
+
+class LibraryItem(Model):
+    id: UUID
+    kind: Annotated[
+        Literal["folder", "page", "file", "artifact"] | str,
+        Field(
+            description="What a Library item is. An `artifact` is an output an agent saved.",
+            title="LibraryItemKind",
+        ),
+    ]
+    name: str
+    path: Annotated[str, Field(description="Folder names and the item name, joined by `/`.")]
+    folder_id: Annotated[UUID | None, Field(description="Parent folder. Null at the top level.")]
+    updated_at: AwareDatetime
+    url: Annotated[str | None, Field(description="Page that opens the item in CloudThinker.")]
+    snippet: Annotated[
+        str | None, Field(description="Text around the first match. Null without `search`.")
+    ]
+
+
+class LibraryItemDetail(Model):
+    id: UUID
+    kind: Annotated[
+        Literal["folder", "page", "file", "artifact"] | str,
+        Field(
+            description="What a Library item is. An `artifact` is an output an agent saved.",
+            title="LibraryItemKind",
+        ),
+    ]
+    name: str
+    path: Annotated[str, Field(description="Folder names and the item name, joined by `/`.")]
+    folder_id: Annotated[UUID | None, Field(description="Parent folder. Null at the top level.")]
+    updated_at: AwareDatetime
+    url: Annotated[str | None, Field(description="Page that opens the item in CloudThinker.")]
+    snippet: Annotated[
+        str | None, Field(description="Text around the first match. Null without `search`.")
+    ]
+    media_type: Annotated[str | None, Field(description="Null for a folder.")]
+    text: Annotated[
+        str | None, Field(description="Current text. Null for a folder or a binary file.")
+    ]
+    can_edit: Annotated[
+        bool, Field(description="Whether `library.items.update` can replace the text.")
+    ]
+
+
+class LibraryItemPage(Model):
+    items: list[LibraryItem]
+    next_cursor: Annotated[
+        str | None,
+        Field(description="Pass back as `cursor` for the next page. Null on the last page."),
+    ]
+
+
+class LibraryItemCreate(Model):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Annotated[
+        Literal["folder", "page", "file"] | str,
+        Field(
+            description="`page` is a Markdown page people edit in Library. `file` keeps its own text type."
+        ),
+    ]
+    name: Annotated[str, Field(max_length=255, min_length=1, pattern="\\S")]
+    folder_id: Annotated[
+        UUID | None,
+        Field(
+            description="Parent folder. Required for a page or file. A folder without it is top level."
+        ),
+    ] = None
+    text: Annotated[
+        str,
+        Field(
+            description="Text of the page or file, up to 2 MB. Leave empty for a folder.",
+            max_length=2000000,
+        ),
+    ] = ""
+
+
+class LibraryItemUpdate(Model):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    text: Annotated[
+        str,
+        Field(
+            description="The whole new text. The part that changes may be up to 256 KB.",
+            max_length=2000000,
+        ),
+    ]
 
 
 class ApiErrorDetail(Model):
@@ -1481,7 +1616,9 @@ class CodeAuditBranch(Model):
     provider: str
     repository: Annotated[str, Field(description="Repository path.")]
     branch: str
-    ref_kind: Annotated[Literal["branch", "tag"] | str, Field(title="CodeAuditSourceRefKind")]
+    ref_kind: Annotated[
+        Literal["branch", "tag", "pull_request"] | str, Field(title="CodeAuditSourceRefKind")
+    ]
     release: bool
     state: Literal["running", "complete", "failed", "partial", "verification_pending"] | str | None
     posture: Annotated[
@@ -1505,7 +1642,9 @@ class CodeAuditBranchDetail(Model):
     provider: str
     repository: Annotated[str, Field(description="Repository path.")]
     branch: str
-    ref_kind: Annotated[Literal["branch", "tag"] | str, Field(title="CodeAuditSourceRefKind")]
+    ref_kind: Annotated[
+        Literal["branch", "tag", "pull_request"] | str, Field(title="CodeAuditSourceRefKind")
+    ]
     release: bool
     state: Literal["running", "complete", "failed", "partial", "verification_pending"] | str | None
     posture: Annotated[
@@ -1610,7 +1749,9 @@ class CodeAuditSource(Model):
     provider: str
     repository: Annotated[str, Field(description="Repository path.")]
     branch: str
-    ref_kind: Annotated[Literal["branch", "tag"] | str, Field(title="CodeAuditSourceRefKind")]
+    ref_kind: Annotated[
+        Literal["branch", "tag", "pull_request"] | str, Field(title="CodeAuditSourceRefKind")
+    ]
     head_sha: str
 
 

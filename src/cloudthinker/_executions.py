@@ -108,6 +108,16 @@ def _next_interval(current: float, maximum: float, factor: float) -> float:
     return min(scaled, maximum)
 
 
+def _poll_cursor(current: str | None, received: str | None) -> str | None:
+    if received is None:
+        return current
+    if current is None or not all(s.isascii() and s.isdecimal() for s in (current, received)):
+        return received
+    previous = current.lstrip("0")
+    candidate = received.lstrip("0")
+    return current if (len(candidate), candidate) < (len(previous), previous) else received
+
+
 def wait_for_execution(
     fetch: Callable[[str | None], ExecutionPollSnapshot[T]],
     config: ExecutionWaitConfig | None = None,
@@ -127,12 +137,16 @@ def wait_for_execution(
         if cancel is not None and cancel.is_set():
             return ExecutionWaitResult(stop_reason="cancelled", final_update=last_update)
 
+        if time.monotonic() >= deadline:
+            return ExecutionWaitResult(stop_reason="timed_out", final_update=last_update)
+
         poll += 1
         snapshot = fetch(cursor)
+        cursor = _poll_cursor(cursor, snapshot.cursor)
         state = normalize_execution_state(snapshot.state)
         update = ExecutionPollUpdate(
             poll=poll,
-            cursor=snapshot.cursor,
+            cursor=cursor,
             state=state,
             payload=snapshot.payload,
             meta=snapshot.meta,
@@ -145,7 +159,6 @@ def wait_for_execution(
         if cfg.max_polls is not None and poll >= cfg.max_polls:
             return ExecutionWaitResult(stop_reason="max_polls_reached", final_update=update)
 
-        cursor = snapshot.cursor
         last_update = update
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -179,12 +192,16 @@ async def async_wait_for_execution(
         if cancel is not None and cancel.is_set():
             return ExecutionWaitResult(stop_reason="cancelled", final_update=last_update)
 
+        if time.monotonic() >= deadline:
+            return ExecutionWaitResult(stop_reason="timed_out", final_update=last_update)
+
         poll += 1
         snapshot = await fetch(cursor)
+        cursor = _poll_cursor(cursor, snapshot.cursor)
         state = normalize_execution_state(snapshot.state)
         update = ExecutionPollUpdate(
             poll=poll,
-            cursor=snapshot.cursor,
+            cursor=cursor,
             state=state,
             payload=snapshot.payload,
             meta=snapshot.meta,
@@ -197,7 +214,6 @@ async def async_wait_for_execution(
         if cfg.max_polls is not None and poll >= cfg.max_polls:
             return ExecutionWaitResult(stop_reason="max_polls_reached", final_update=update)
 
-        cursor = snapshot.cursor
         last_update = update
         remaining = deadline - time.monotonic()
         if remaining <= 0:

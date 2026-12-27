@@ -1,9 +1,9 @@
 {
   "format_version": 1,
-  "source_commit": "2f75c1a69f8ce4fa1f5b6f2fa9974731c45eafd4",
+  "source_commit": "9ba5951f169ef980fadae8c117f5eef9c60486ae",
   "dirty": false,
-  "contract_sha256": "f3b3a9adad380b8cb06df2c1fb2f42d7247149fdc4d705ef971a3318c3e56291",
-  "operations": 79,
+  "contract_sha256": "624ac01d81f564a7a036a3a968b2d1efc0a44e45f6eb69687c252325ec129fb2",
+  "operations": 83,
   "generators": {
     "cloudthinker-spec": "source-commit",
     "datamodel-code-generator": "0.90.0",
@@ -16,7 +16,7 @@
     ".github/workflows/ci.yml": "ed2deb2ab6357ff89bf5bf1636464b5b74a0c25fca9f20e02f0f028ccb2fa9e6",
     ".github/workflows/release.yml": "5b9d905949384d678365d9db5c10e0a0d9367307d751db122491b18fc7c947db",
     ".gitignore": "08baba1bc4033fc9b1e9971db5bf6081fbb99cf646977cfbe5bfc91728346259",
-    "CHANGELOG.md": "fb6a5cfea734f189d0dd77fda32ea09cbcee0fe713808ec0989277fa637b08dc",
+    "CHANGELOG.md": "716f429027918c2faad65a01e0fd76e7768b5615dce5c59846f83a772db0026b",
     "CODE_OF_CONDUCT.md": "3919c2a3cae6c1ce54bfdf44e1a6a0f14e2d22d7f4794951536819b0082a2a0f",
     "CONTRIBUTING.md": "ea45798677828dadd6ba15218c16a3da4f09cb557e6662b14c16c427fb59466e",
     "LICENSE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
@@ -32,14 +32,14 @@
     "src/cloudthinker/_client.py": "223b06d3167108e1a771c68cc67e0068e894fb59193b3792f6e993f4e02fd894",
     "src/cloudthinker/_core.py": "a09bcef911f5983bcd023cb1ffe20dae73ea6ee83545ca5a1862bfda389c1bac",
     "src/cloudthinker/_errors.py": "fd775a7f2b786b50052d114f23fc9b8e162f37fbe56d3330fc073a9a2acb64e2",
-    "src/cloudthinker/_executions.py": "d5f9144f8f129088c6adb9c723962dd029c76b84d6299df692fdf105a8c026db",
+    "src/cloudthinker/_executions.py": "5a54c17ea2d83fb6b27ec3a1f246c919725e6bae0b42fe1fb6b8f4cbd6b04f8b",
     "src/cloudthinker/_model.py": "3860993c86fd954a446442c974933563ac88d2957b297308097402e5ef6420a2",
-    "src/cloudthinker/_operations.py": "2f4128ef690e785bc64952439ec848ad8ef0379ea790ddf1220bb246583d3960",
+    "src/cloudthinker/_operations.py": "724e8504e790649035a429a62455e94a39d675c6b67476496d3623fb6931e60f",
     "src/cloudthinker/_surface.py": "b021df2efed0fb8de1cd8b9072abf1286cb68f9f82d1242400d367fc49ea252e",
     "src/cloudthinker/_transport.py": "db7c7e305acd51da2d58c6c4111f1b406a9fd274600358728ee607ae3319529b",
-    "src/cloudthinker/models.py": "10207ec229bb50fc25a9fb9e828eb5231a30c03fdefb4c8845d31b7c9b9e203b",
+    "src/cloudthinker/models.py": "3fd629443152279ee6b367ceab49d8238aede180e730e5d94efe7439ccaee025",
     "src/cloudthinker/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "tests/test_contract.py": "5bca7ae5ce93800c59a3edfe78907b5dde2b9550813e3860e067eb582883c15d",
+    "tests/test_contract.py": "8832b2a1c32395855a5ae414e78d6243f033275470872bfbb29ffeb8357c08d5",
     "uv.lock": "7f24639a953df60a276fbb335665d1d5fa427a327855ddfb7427a4cb5427812b"
   }
 }

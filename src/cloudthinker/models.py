@@ -2812,7 +2812,7 @@ class CyberApp(Model):
     target_ref: str
     targets: list[CyberAppTarget]
     scope: CyberScope
-    frameworks: list[Literal["owasp_web", "owasp_api"] | str]
+    frameworks: list[Literal["owasp_web", "owasp_api", "network", "owasp_llm"] | str]
     coverage_score: float
     setup_status: Annotated[Literal["draft", "complete"] | str, Field(title="CyberAppSetupStatus")]
     surface_mapped: bool

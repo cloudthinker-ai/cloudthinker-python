@@ -30,7 +30,7 @@ from ._surface import SURFACE_HEADER, SurfaceProfile
 try:
     VERSION = _dist_version("cloudthinker")
 except PackageNotFoundError:
-    VERSION = "0.1.0"
+    VERSION = "0.1.1"
 
 _WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 _BASE_BACKOFF = 0.5

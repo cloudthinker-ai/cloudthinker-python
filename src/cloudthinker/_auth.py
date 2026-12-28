@@ -6,10 +6,10 @@ import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ._errors import ApiError, APITimeoutError, ConfigError, NetworkError, error_class_for_status
 
@@ -34,8 +34,8 @@ def check_access_token(value: str) -> str:
 class Tokens:
     """OAuth access and refresh token pair with optional UNIX expiry timestamp."""
 
-    access: str
-    refresh: str
+    access: str = field(repr=False)
+    refresh: str = field(repr=False)
     expires: float | None = None
 
 
@@ -43,8 +43,8 @@ class Tokens:
 class OAuth:
     """OAuth configuration with single-flight token refresh and persistence hook."""
 
-    access: str
-    refresh: str
+    access: str = field(repr=False)
+    refresh: str = field(repr=False)
     client: str
     expires: float | None = None
     endpoint: str | None = None
@@ -52,8 +52,10 @@ class OAuth:
 
 
 class _TokenResponse(BaseModel):
-    access_token: str
-    refresh_token: str
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    access_token: str = Field(repr=False)
+    refresh_token: str = Field(repr=False)
     expires_in: float | None = None
 
 
@@ -135,8 +137,10 @@ class TokenSource:
             raise _refresh_failed(response)
         try:
             body = _TokenResponse.model_validate_json(response.content)
-        except ValidationError as exc:
-            raise _refresh_failed(response) from exc
+        except ValidationError:
+            body = None
+        if body is None:
+            raise _refresh_failed(response)
         self._tokens = Tokens(
             check_access_token(body.access_token),
             check_token(body.refresh_token, _REFRESH, "refresh_token"),

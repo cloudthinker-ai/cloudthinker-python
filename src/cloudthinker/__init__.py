@@ -54,7 +54,7 @@ from ._transport import RetryPolicy
 try:
     __version__ = _dist_version("cloudthinker")
 except PackageNotFoundError:
-    __version__ = "0.1.0"
+    __version__ = "0.1.1"
 
 __all__ = [
     "SURFACE_HEADER",
